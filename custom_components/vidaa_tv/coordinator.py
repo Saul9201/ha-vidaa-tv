@@ -16,8 +16,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from vidaa import APPS, AsyncVidaaTV
 from vidaa.config import TokenStorage
-from vidaa.wol import wake_tv
-from .const import DOMAIN, SCAN_INTERVAL, STATE_FAKE_SLEEP, CONF_MAC, CONF_HOST, CONF_DEVICE_ID
+from vidaa.wol import get_mac_from_ip, wake_tv
+from .const import DOMAIN, SCAN_INTERVAL, STATE_FAKE_SLEEP, CONF_MAC, CONF_HOST, CONF_DEVICE_ID, CONF_WOL_MAC
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._available = True
         self._device_info_fetched = False
         self._auth_failures = 0
+        self._wol_mac_checked = False
 
     @property
     def available(self) -> bool:
@@ -171,6 +172,9 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 is_on = False
 
+            if is_on and not self._wol_mac_checked:
+                await self._async_learn_wol_mac()
+
             # Get volume (only if TV is on)
             volume = None
             is_muted = False
@@ -220,13 +224,45 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     ) from err
             raise UpdateFailed(f"Error communicating with TV: {err}") from err
 
+    async def _async_learn_wol_mac(self) -> None:
+        """Store the MAC of the interface the TV is reachable on, for WoL.
+
+        The MAC the TV reports (CONF_MAC, also used as its pairing identity)
+        can belong to a different interface than the one it is connected
+        with (e.g. Ethernet vs Wi-Fi). Wake-on-LAN must target the active
+        interface, so learn it from the ARP table while the TV is on.
+        """
+        self._wol_mac_checked = True
+        host = self.entry.data.get(CONF_HOST)
+        if not host:
+            return
+        try:
+            arp_mac = await self.hass.async_add_executor_job(get_mac_from_ip, host)
+        except Exception as err:
+            _LOGGER.debug("Could not resolve MAC for %s: %s", host, err)
+            return
+        if not arp_mac:
+            return
+        arp_mac = arp_mac.upper()
+        if arp_mac == (self.entry.data.get(CONF_MAC) or "").upper():
+            return
+        if arp_mac != self.entry.data.get(CONF_WOL_MAC):
+            _LOGGER.debug("Learned Wake-on-LAN MAC %s for %s", arp_mac, host)
+            self.hass.config_entries.async_update_entry(
+                self.entry, data={**self.entry.data, CONF_WOL_MAC: arp_mac}
+            )
+
     async def async_turn_on(self) -> None:
         """Turn TV on using WoL and power command."""
-        # Use MAC directly from config entry
-        mac = self.entry.data.get(CONF_MAC)
-        if mac:
-            host = self.entry.data.get(CONF_HOST, "")
-            subnet = host.rsplit(".", 1)[0] if "." in host else None
+        # Wake both the reported MAC and the learned network-interface MAC
+        host = self.entry.data.get(CONF_HOST, "")
+        subnet = host.rsplit(".", 1)[0] if "." in host else None
+        macs = {
+            mac.upper()
+            for mac in (self.entry.data.get(CONF_MAC), self.entry.data.get(CONF_WOL_MAC))
+            if mac
+        }
+        for mac in macs:
             _LOGGER.debug("Sending WoL to %s", mac)
             await self.hass.async_add_executor_job(wake_tv, mac, subnet)
 

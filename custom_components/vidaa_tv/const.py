@@ -12,6 +12,7 @@ CONF_PORT: Final = "port"
 CONF_MAC: Final = "mac"
 CONF_NAME: Final = "name"
 CONF_DEVICE_ID: Final = "device_id"
+CONF_WOL_MAC: Final = "wol_mac"
 CONF_MODEL: Final = "model"
 CONF_SW_VERSION: Final = "sw_version"
 # Default values
