@@ -68,8 +68,8 @@ class VidaaTVRemote(VidaaTVEntity, RemoteEntity):
 
     @property
     def available(self) -> bool:
-        """Return if entity is available."""
-        return self.coordinator.available
+        """Always available so the TV can be turned on (WoL) from standby."""
+        return True
 
     @property
     def is_on(self) -> bool | None:

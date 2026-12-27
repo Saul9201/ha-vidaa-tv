@@ -106,16 +106,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: VidaaTVConfigEntry) -> b
     if await hass.async_add_executor_job(_pairing_expired):
         raise ConfigEntryAuthFailed("Pairing with the TV has expired. Please re-pair.")
 
-    # Try to connect
+    # Try to connect. A TV in deep standby does not answer at all; that is a
+    # normal state, not a setup error. Continue so the entities exist and the
+    # TV can be woken with Wake-on-LAN; the coordinator reports it as off.
     try:
         connected = await tv.async_connect(timeout=10)
         if not connected:
-            raise ConfigEntryNotReady("Failed to connect to TV")
-    except ConfigEntryNotReady:
-        raise
+            _LOGGER.debug("TV at %s not reachable (standby?), setting up as off", host)
     except Exception as err:
-        _LOGGER.debug("Error connecting to TV: %s", err)
-        raise ConfigEntryNotReady("Error connecting to TV") from err
+        _LOGGER.debug("Error connecting to TV (standby?), setting up as off: %s", err)
 
     # Create coordinator for data updates
     coordinator = VidaaTVDataUpdateCoordinator(hass, tv, entry)

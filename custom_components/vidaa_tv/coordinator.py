@@ -119,6 +119,19 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             _LOGGER.warning("Error fetching device info: %s", err)
 
+    @staticmethod
+    def _offline_data() -> dict[str, Any]:
+        """State reported while the TV is unreachable (standby)."""
+        return {
+            "is_on": False,
+            "state": None,
+            "statetype": None,
+            "volume": None,
+            "is_muted": False,
+            "app": None,
+            "source": None,
+        }
+
     def _pairing_expired(self) -> bool:
         """Return True if the stored pairing token exists and has expired."""
         storage = TokenStorage(Path(self.hass.config.config_dir) / ".vidaa_tv_tokens.json")
@@ -154,7 +167,9 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         raise ConfigEntryAuthFailed(
                             "Pairing with the TV has expired. Please re-pair."
                         )
-                    raise UpdateFailed("Failed to connect to TV")
+                    # Not reachable: the TV is in standby. Report it as off
+                    # instead of failing, so entities stay usable (WoL).
+                    return self._offline_data()
 
             self._available = True
 
@@ -213,6 +228,8 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                          is_on, statetype, volume, app, source, time.monotonic() - start)
             return data
 
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as err:
             self._available = False
             error_str = str(err).lower()
@@ -265,6 +282,11 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for mac in macs:
             _LOGGER.debug("Sending WoL to %s", mac)
             await self.hass.async_add_executor_job(wake_tv, mac, subnet)
+
+        if not self.tv.is_connected:
+            # Woken from standby: the next refresh reconnects and updates state
+            await self.async_request_refresh()
+            return
 
         await self.tv.async_power_on()
         await self.async_request_refresh()
