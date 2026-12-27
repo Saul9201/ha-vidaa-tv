@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from vidaa import APPS, AsyncVidaaTV
 from vidaa.config import TokenStorage
+from vidaa.keys import KEY_POWER
 from vidaa.wol import get_mac_from_ip, wake_tv
 from .const import DOMAIN, SCAN_INTERVAL, STATE_FAKE_SLEEP, CONF_MAC, CONF_HOST, CONF_DEVICE_ID, CONF_WOL_MAC
 
@@ -322,7 +323,23 @@ class VidaaTVDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_request_refresh()
 
     async def async_send_key(self, key: str) -> None:
-        """Send remote key."""
+        """Send remote key.
+
+        If the client is not connected, try to reconnect first. When the TV
+        is in standby and unreachable, the power key falls back to
+        Wake-on-LAN (like turn_on); other keys cannot be delivered.
+        """
+        if not self.tv.is_connected:
+            try:
+                await self.tv.async_connect(timeout=5)
+            except Exception as err:
+                _LOGGER.debug("Reconnect before sending %s failed: %s", key, err)
+        if not self.tv.is_connected:
+            if key == KEY_POWER:
+                await self.async_turn_on()
+            else:
+                _LOGGER.debug("TV not reachable, dropping key %s", key)
+            return
         await self.tv.async_send_key(key)
 
     async def async_launch_app(self, app_name: str) -> None:
